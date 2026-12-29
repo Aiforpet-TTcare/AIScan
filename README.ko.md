@@ -13,7 +13,7 @@ iOS 13 이상, CocoaPods는 iOS 15 이상을 지원합니다.
 ### Swift Package Manager
 
 ```swift
-.package(url: "https://github.com/Aiforpet-TTcare/AIScan.git", exact: "3.4.0")
+.package(url: "https://github.com/Aiforpet-TTcare/AIScan.git", exact: "3.4.1")
 ```
 
 앱 대상에 `AIScan` 제품을 추가하세요.
@@ -23,7 +23,7 @@ iOS 13 이상, CocoaPods는 iOS 15 이상을 지원합니다.
 ```ruby
 pod 'AIScan',
     :git => 'https://github.com/Aiforpet-TTcare/AIScan.git',
-    :tag => '3.4.0'
+    :tag => '3.4.1'
 ```
 
 ## 앱에서 검사 시작
@@ -59,6 +59,8 @@ try AIScanManager.showCamera(
 ## 선택적 스캔 종료 보고서 (3.4.0)
 
 검사를 시작할 때마다 `enableScanOutcome: true`와 `onScanOutcome`을 함께 지정하세요. 성공, 사용자 취소, 최종 실패 중 하나로 검사가 끝나면 메인 액터에서 콜백을 한 번 호출합니다. 검사 중 발생한 이벤트는 순서대로 모아 한 번에 전달합니다. 옵션을 생략하거나 `false`로 지정하면 기존 동작을 유지합니다. 옵션만 켜고 콜백을 등록하지 않으면 보고서를 받지 않습니다. 기존 완료 콜백과 단건 결과 JSON, 다중 사진 결과 배열 형식은 그대로입니다.
+
+3.4.1부터 앨범 사진 검사 중 재시도 가능한 오류가 발생하면 보고서에 `SCAN_RETRYABLE_ERROR`가 추가됩니다. 검사가 끝나기 전에 호스트 앱이 카메라를 닫으면 `SCAN_CANCELLED`가 기록됩니다. 앨범이나 안내 화면을 잠시 열 때는 검사가 계속됩니다.
 
 ```swift
 import AIScan

@@ -46,7 +46,7 @@ Add the following to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Aiforpet-TTcare/AIScan.git", exact: "3.4.0")
+    .package(url: "https://github.com/Aiforpet-TTcare/AIScan.git", exact: "3.4.1")
 ]
 ```
 
@@ -60,7 +60,7 @@ Package Manager. Both installation paths must include the SDK's guide resources.
 ```ruby
 pod 'AIScan',
     :git => 'https://github.com/Aiforpet-TTcare/AIScan.git',
-    :tag => '3.4.0'
+    :tag => '3.4.1'
 ```
 
 ### Single public module
@@ -175,6 +175,8 @@ try AIScanManager.showCamera(petType: .dog, partType: .eye, on: self) { result, 
 ### Optional scan outcome (3.4.0)
 
 Set `enableScanOutcome: true` for each scan and register `onScanOutcome`. The callback runs on the main actor once when the scan succeeds, the user cancels, or a final failure occurs. The SDK collects the events in order and returns them together. Omitting the flag or passing `false` keeps the previous behavior. Enabling it without registering a handler delivers no report. The original completion, single-result JSON and multi-photo array keep their existing formats.
+
+In 3.4.1, an album inspection error that allows a retry adds `SCAN_RETRYABLE_ERROR` to the report. If the host dismisses the camera before the scan ends, the report includes `SCAN_CANCELLED`. Temporarily showing the album or a guide leaves the scan open.
 
 ```swift
 import AIScan

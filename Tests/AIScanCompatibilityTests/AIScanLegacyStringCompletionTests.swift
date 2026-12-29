@@ -42,6 +42,59 @@ final class AIScanLegacyStringCompletionTests: XCTestCase {
         return camera
     }
 
+    func testHostDismissalAfterTemporaryPresentationReportsCancellationOnce() async throws {
+        let applicationWindow = UIApplication.shared.delegate?.window ?? nil
+        try XCTSkipUnless(applicationWindow?.rootViewController != nil,
+            "Requires a hosted UIKit test.")
+        let host = UIViewController()
+        let window = applicationWindow?.windowScene.map { UIWindow(windowScene: $0) }
+            ?? UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            applicationWindow?.makeKeyAndVisible()
+        }
+
+        for (enabled, restore) in [(false, true), (true, true), (true, false)] {
+            var callbacks: [(String?, Error?)] = []
+            let camera = try XCTUnwrap(AIScanManager.makeCameraViewController(
+                petType: .dog, partType: .eye, enableScanOutcome: enabled,
+                completion: { callbacks.append(($0, $1)) }
+            ) as? AIScanCameraViewController)
+            camera.beginsScanningAutomatically = false
+            var outcomes: [AIScanManager.ScanOutcome] = []
+            XCTAssertEqual(AIScanManager.observeScanOutcome(on: camera) { outcomes.append($0) }, enabled)
+            let presented = expectation(description: "camera presented")
+            host.present(camera, animated: false) { presented.fulfill() }
+            await fulfillment(of: [presented], timeout: 2)
+            let cover = UIViewController()
+            cover.modalPresentationStyle = .fullScreen
+            let covered = expectation(description: "camera covered")
+            camera.present(cover, animated: false) { covered.fulfill() }
+            await fulfillment(of: [covered], timeout: 2)
+            if restore {
+                let restored = expectation(description: "camera restored")
+                camera.dismiss(animated: false) { restored.fulfill() }
+                await fulfillment(of: [restored], timeout: 2)
+            }
+            XCTAssertTrue(outcomes.isEmpty)
+            XCTAssertTrue(callbacks.isEmpty)
+
+            let dismissed = expectation(description: "camera dismissed by host")
+            host.dismiss(animated: false) { dismissed.fulfill() }
+            await fulfillment(of: [dismissed], timeout: 2)
+            XCTAssertEqual(outcomes.count, enabled ? 1 : 0)
+            XCTAssertEqual(callbacks.count, enabled ? 1 : 0)
+            if enabled {
+                XCTAssertEqual(outcomes.first?.events.map { $0.eventName }, ["SCAN_CANCELLED"])
+                XCTAssertNil(outcomes.first?.error)
+                XCTAssertNil(callbacks.first?.0)
+                XCTAssertNil(callbacks.first?.1)
+            }
+        }
+    }
+
     func testOutcomeAndObserverDoNotChangeLegacyCompletion() throws {
         for enabled in [false, true] {
             for registered in [false, true] {
