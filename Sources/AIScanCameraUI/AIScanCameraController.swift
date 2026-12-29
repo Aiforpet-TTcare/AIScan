@@ -193,6 +193,10 @@ public final class AIScanCameraController: NSObject, @unchecked Sendable {
         cameraEngine.resultDidBecomeVisible?()
     }
 
+    func sessionWillBegin(context: AISCScanContext) {
+        cameraEngine.sessionWillBegin?(context: context)
+    }
+
     func sessionWillEnd(reason: String) {
         cameraEngine.sessionWillEnd?(reason: reason)
     }

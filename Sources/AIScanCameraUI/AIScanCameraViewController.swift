@@ -482,6 +482,7 @@ public final class AIScanCameraViewController: UIViewController {
     private func beginScanningIfNeeded() {
         guard !didBeginScanning else { return }
         didBeginScanning = true
+        cameraController.sessionWillBegin(context: scanContext)
         Task { [weak self] in
             let granted = await self?.cameraController.requestCameraAccess() ?? false
             guard let self, !self.isClosed, !Task.isCancelled else { return }

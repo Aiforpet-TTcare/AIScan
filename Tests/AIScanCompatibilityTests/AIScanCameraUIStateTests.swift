@@ -80,6 +80,11 @@ final class MockCameraEngine: NSObject, AISCCameraEngineControlling {
         diagnoseUploadedPhoto(photo)
     }
 
+    private(set) var cameraStarts: [Int] = []
+    func sessionWillBegin(context: AISCScanContext) {
+        cameraStarts.append(cameraAccessRequestCount)
+    }
+
     func requestCameraAccess(completion: @escaping (Bool) -> Void) {
         cameraAccessRequestCount += 1
         completion(cameraAccessGranted)
@@ -977,6 +982,7 @@ final class AIScanCameraUIStateTests: XCTestCase {
         }
 
         XCTAssertEqual(engine.cameraAccessRequestCount, 2)
+        XCTAssertEqual(engine.cameraStarts, [0, 1])
         XCTAssertEqual(engine.preparedContexts.count, 1)
         XCTAssertEqual(engine.configuredPositions, [.back])
     }

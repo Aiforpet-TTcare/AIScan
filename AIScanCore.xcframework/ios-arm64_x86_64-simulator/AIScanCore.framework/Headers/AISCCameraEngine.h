@@ -62,6 +62,8 @@ typedef void (^AISCCameraPermissionCompletion)(BOOL granted);
 - (void)resultDidShare NS_SWIFT_NAME(resultDidShare());
 /// Multi-photo collection and batch milestones.
 - (void)albumPhotoDidQueue NS_SWIFT_NAME(albumPhotoDidQueue());
+/// Start the camera session before permission checks, without preparing or opening the camera.
+- (void)sessionWillBeginWithContext:(AISCScanContext *)context NS_SWIFT_NAME(sessionWillBegin(context:));
 /// Why the camera screen is closing without a result (close_button, swipe_dismiss, permission_close).
 - (void)sessionWillEndWithReason:(NSString *)reason NS_SWIFT_NAME(sessionWillEnd(reason:));
 - (void)photoBatchDidSubmitCount:(NSInteger)count NS_SWIFT_NAME(photoBatchDidSubmit(count:));
