@@ -69,6 +69,11 @@ typedef NS_ENUM(NSInteger, AISCFrameOrientation) {
 
 @interface AISCScanContext : NSObject
 
+- (void)configureCaptureMode:(BOOL)multi
+                 allowsAlbum:(BOOL)allowsAlbum
+                  resultView:(BOOL)resultView
+    NS_SWIFT_NAME(configureCapture(multi:allowsAlbum:resultView:));
+
 @property (nonatomic, assign) AISCPetType petType;
 @property (nonatomic, assign) AISCPartType partType;
 @property (nonatomic, copy, nullable) NSString *displaySubpart;

@@ -42,6 +42,44 @@ final class AIScanLegacyStringCompletionTests: XCTestCase {
         return camera
     }
 
+    func testOutcomeAndObserverDoNotChangeLegacyCompletion() throws {
+        for enabled in [false, true] {
+            for registered in [false, true] {
+                for success in [false, true] {
+                    var callbacks: [(String?, Error?)] = []
+                    let camera = try XCTUnwrap(AIScanManager.makeCameraViewController(
+                        petType: .dog, partType: .eye, enableScanOutcome: enabled,
+                        completion: { callbacks.append(($0, $1)) }
+                    ) as? AIScanCameraViewController)
+                    camera.beginsScanningAutomatically = false
+                    camera.loadViewIfNeeded()
+                    if registered {
+                        XCTAssertEqual(AIScanManager.observeScanOutcome(on: camera) { _ in }, enabled)
+                    }
+                    if success {
+                        camera.onResult?(AISCDisplayResult(
+                            status: "completed", diagnosisID: "dx-legacy", symptoms: [],
+                            contractResult: AISCContractResult(schema: "ttcare.anomaly-check.v1", payload: payload)
+                        ))
+                    } else {
+                        camera.onFailure?(NSError(domain: AISCErrorDomain, code: 101))
+                    }
+                    camera.onClose?()
+                    XCTAssertEqual(callbacks.count, 1)
+                    let callback = try XCTUnwrap(callbacks.first)
+                    XCTAssertNil(callback.1)
+                    if success {
+                        let json = try XCTUnwrap(callback.0)
+                        let object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary
+                        XCTAssertTrue(object?.isEqual(to: payload) == true)
+                    } else {
+                        XCTAssertNil(callback.0)
+                    }
+                }
+            }
+        }
+    }
+
     func testCompletedScanDeliversDirectPayloadJSONAndNilError() throws {
         var received: (result: String?, error: Error?)?
         let camera = try makeCamera { received = ($0, $1) }

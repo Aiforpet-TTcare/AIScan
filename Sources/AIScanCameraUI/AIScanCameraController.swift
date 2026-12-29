@@ -173,6 +173,10 @@ public final class AIScanCameraController: NSObject, @unchecked Sendable {
         cameraEngine.beginCaptureAttempt?()
     }
 
+    func captureAttemptStopped(byUser user: Bool) {
+        cameraEngine.captureAttemptStopped?(byUser: user)
+    }
+
     func captureAttemptTimedOut() {
         cameraEngine.captureAttemptTimedOut?()
     }
@@ -187,6 +191,27 @@ public final class AIScanCameraController: NSObject, @unchecked Sendable {
 
     func resultDidBecomeVisible() {
         cameraEngine.resultDidBecomeVisible?()
+    }
+
+    func sessionWillEnd(reason: String) {
+        cameraEngine.sessionWillEnd?(reason: reason)
+    }
+
+    func albumPhotoDidQueue() {
+        cameraEngine.albumPhotoDidQueue?()
+    }
+
+    func photoBatchDidSubmit(count: Int) {
+        cameraEngine.photoBatchDidSubmit?(count: count)
+    }
+
+    func photoBatchDidComplete(count: Int, successCount: Int, diagnosisIdentifiers: [String]) {
+        cameraEngine.photoBatchDidComplete?(count: count, successCount: successCount,
+                                            diagnosisIdentifiers: diagnosisIdentifiers)
+    }
+
+    func configurePhoto(_ context: AISCScanContext, photoID: String, photoIndex: Int) {
+        cameraEngine.configurePhoto?(context, photoID: photoID, photoIndex: photoIndex)
     }
 
     func resultDidShare() {

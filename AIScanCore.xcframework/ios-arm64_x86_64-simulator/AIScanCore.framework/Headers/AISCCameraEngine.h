@@ -60,6 +60,19 @@ typedef void (^AISCCameraPermissionCompletion)(BOOL granted);
 - (void)albumDidCancel NS_SWIFT_NAME(albumDidCancel());
 - (void)resultDidBecomeVisible NS_SWIFT_NAME(resultDidBecomeVisible());
 - (void)resultDidShare NS_SWIFT_NAME(resultDidShare());
+/// Multi-photo collection and batch milestones.
+- (void)albumPhotoDidQueue NS_SWIFT_NAME(albumPhotoDidQueue());
+/// Why the camera screen is closing without a result (close_button, swipe_dismiss, permission_close).
+- (void)sessionWillEndWithReason:(NSString *)reason NS_SWIFT_NAME(sessionWillEnd(reason:));
+- (void)photoBatchDidSubmitCount:(NSInteger)count NS_SWIFT_NAME(photoBatchDidSubmit(count:));
+- (void)photoBatchDidCompleteCount:(NSInteger)count
+                      successCount:(NSInteger)successCount
+              diagnosisIdentifiers:(NSArray<NSString *> *)identifiers
+    NS_SWIFT_NAME(photoBatchDidComplete(count:successCount:diagnosisIdentifiers:));
+- (void)configurePhotoContext:(AISCScanContext *)context
+                       photoID:(NSString *)photoID
+                    photoIndex:(NSInteger)photoIndex
+    NS_SWIFT_NAME(configurePhoto(_:photoID:photoIndex:));
 @required
 - (void)prepareWithContext:(AISCScanContext *)context
                   progress:(nullable AISCPreparationProgress)progress
@@ -78,6 +91,7 @@ typedef void (^AISCCameraPermissionCompletion)(BOOL granted);
 - (void)requestCapture;
 @optional
 - (void)beginCaptureAttempt NS_SWIFT_NAME(beginCaptureAttempt());
+- (void)captureAttemptStoppedByUser:(BOOL)user NS_SWIFT_NAME(captureAttemptStopped(byUser:));
 - (void)captureAttemptTimedOut NS_SWIFT_NAME(captureAttemptTimedOut());
 - (void)measurePhotoSubjectInImage:(CIImage *)image
                        completion:(AISCPhotoMeasurementCompletion)completion NS_SWIFT_NAME(measurePhotoSubject(in:completion:));
