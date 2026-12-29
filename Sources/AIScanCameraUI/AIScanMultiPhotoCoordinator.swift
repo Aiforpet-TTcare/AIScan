@@ -22,6 +22,7 @@ final class AIScanMultiPhotoJob: NSObject, AIScanCameraControllerDelegate {
     private(set) var phase: Phase = .uploading
     private(set) var progress: Double = 0
     private(set) var outcome: Result<AISCDisplayResult, Error>?
+    var onAccepted: (() -> Void)?
     var onChange: (() -> Void)?
     var onQuestionnaire: ((AISCQuestionnaire) -> Void)?
     private var input: AISCImageInput?
@@ -112,6 +113,11 @@ final class AIScanMultiPhotoJob: NSObject, AIScanCameraControllerDelegate {
     func aiscanCameraController(_ controller: AIScanCameraController, didCapture evaluation: AISCFrameEvaluation) {}
     func aiscanCameraController(_ controller: AIScanCameraController, didUpdateDiagnosisProgress value: Double) {
         guard !cancelled, phase == .analyzing else { return }
+        if value >= 0.65 {
+            let accepted = onAccepted
+            onAccepted = nil
+            accepted?()
+        }
         progress = max(progress, 0.15 + min(max(value, 0), 1) * 0.85)
         onChange?()
     }
@@ -134,6 +140,7 @@ final class AIScanMultiPhotoCoordinator {
     private var cancelled = false
     private var completed = false
     private let makeController: () -> AIScanCameraController
+    var onAccepted: (() -> Void)?
     var onChange: (() -> Void)?
     var onComplete: (([AIScanMultiPhotoOutcome]) -> Void)?
     var onQuestionnaire: ((AISCQuestionnaire, @escaping ([AISCQuestionnaireAnswer]) -> Void) -> Void)?
@@ -141,6 +148,9 @@ final class AIScanMultiPhotoCoordinator {
     private var questionGroups: [(String, AISCQuestionnaire)] = []
     private var questionWaiters: [String: [(AIScanMultiPhotoJob, AISCQuestionnaire)]] = [:]
     private var showingQuestionnaire = false
+
+    /// Camera session that owns this batch.
+    weak var captureParent: AIScanCameraController?
 
     init(makeController: @escaping () -> AIScanCameraController) { self.makeController = makeController }
     var canAdd: Bool { !cancelled && !isAnalyzing && items.count < 4 }
@@ -152,10 +162,13 @@ final class AIScanMultiPhotoCoordinator {
     }
 
     @discardableResult
-    func append(input: AISCImageInput, preview: UIImage, context: AISCScanContext) -> Bool {
+    func append(input: AISCImageInput, preview: UIImage, context: AISCScanContext, fromAlbum: Bool = false) -> Bool {
         guard canAdd else { return false }
         let job = AIScanMultiPhotoJob(input: input, preview: Self.thumbnail(preview),
                                      context: Self.copyContext(context), controller: makeController())
+        captureParent?.configurePhoto(job.context, photoID: job.id, photoIndex: items.count + 1)
+        if fromAlbum { captureParent?.albumPhotoDidQueue() }
+        job.onAccepted = onAccepted
         job.onChange = { [weak self] in self?.changed() }
         job.onQuestionnaire = { [weak self, weak job] questionnaire in
             guard let self, let job else { return }
@@ -181,6 +194,7 @@ final class AIScanMultiPhotoCoordinator {
         // Each photo owns a prepared Core session. Start every ready photo now;
         // a still-uploading photo joins as soon as its own upload completes.
         let captureIdentifier = UUID().uuidString.lowercased()
+        captureParent?.photoBatchDidSubmit(count: items.count)
         for (index, item) in items.enumerated() {
             item.requestAnalysis(captureIdentifier:captureIdentifier, photoIndex:index + 1, photoCount:items.count)
         }
@@ -221,6 +235,12 @@ final class AIScanMultiPhotoCoordinator {
                 analysisSubpart: item.context.analysisSubpart ?? item.context.displaySubpart,
                 analysisPosition: item.context.analysisPosition)
         }
+        let succeeded = outcomes.compactMap { outcome -> AISCDisplayResult? in
+            guard let result = outcome.result, !result.requiresRetake else { return nil }
+            return result
+        }
+        captureParent?.photoBatchDidComplete(count: outcomes.count, successCount: succeeded.count,
+                                               diagnosisIdentifiers: succeeded.compactMap(\.diagnosisID))
         onComplete?(outcomes)
     }
 

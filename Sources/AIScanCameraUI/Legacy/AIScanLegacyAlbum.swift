@@ -96,6 +96,8 @@ final class AIScanAlbumPickerDelivery {
 final class AIScanAlbumSelectionViewController: UIViewController {
     var onClose: (() -> Void)?
     var onAnalyze: ((UIImage, String?) -> Void)?
+    var onPhotoAccepted: (() -> Void)?
+    var onQualityRejected: (() -> Void)?
     var onValidatedPhoto: ((UIImage, String?) -> Void)? {
         didSet { if isViewLoaded { updateSelectionUI() } }
     }
@@ -622,6 +624,7 @@ final class AIScanAlbumSelectionViewController: UIViewController {
         setValidationMessage(nil)
         renderQuality()
         updateSelectionUI()
+        if !report.originalIsValid { onQualityRejected?() }
         guard isInspecting else { approvePhotoForCollectionIfNeeded(); return }
         guard let onInspect else {
             finishInspection(report.measured(nil, issue: "detect"), generation: generation)
@@ -640,12 +643,15 @@ final class AIScanAlbumSelectionViewController: UIViewController {
         isInspecting = false
         renderQuality()
         updateSelectionUI()
+        if !report.isValid && report.inspectionError == nil { onQualityRejected?() }
         approvePhotoForCollectionIfNeeded()
     }
 
     private func approvePhotoForCollectionIfNeeded() {
-        guard let onValidatedPhoto, let selectedImage,
-              qualityReport?.isValid == true, !isInspecting, !isAnalyzing, !isClosed else { return }
+        guard let selectedImage, qualityReport?.isValid == true,
+              !isInspecting, !isAnalyzing, !isClosed else { return }
+        onPhotoAccepted?()
+        guard let onValidatedPhoto else { return }
         setAnalyzing(true)
         onValidatedPhoto(selectedImage, selectedPosition)
     }

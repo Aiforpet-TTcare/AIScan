@@ -6,7 +6,10 @@
 
 ---
 
-> **3.3.0 candidate:** Adds optional per-scan consent, photo-specific album
+> **3.4.0** adds an optional [scan outcome](#optional-scan-outcome-340) callback.
+> Existing integrations can keep their result handlers unchanged.
+>
+> **3.3.0** adds optional per-scan consent, photo-specific album
 > positions, server-enabled upload identity, and longest-side subject sizing.
 > Enable explicit consent only after the server rollout reaches your app.
 >
@@ -43,7 +46,7 @@ Add the following to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Aiforpet-TTcare/AIScan.git", exact: "3.3.0")
+    .package(url: "https://github.com/Aiforpet-TTcare/AIScan.git", exact: "3.4.0")
 ]
 ```
 
@@ -57,7 +60,7 @@ Package Manager. Both installation paths must include the SDK's guide resources.
 ```ruby
 pod 'AIScan',
     :git => 'https://github.com/Aiforpet-TTcare/AIScan.git',
-    :tag => '3.3.0'
+    :tag => '3.4.0'
 ```
 
 ### Single public module
@@ -169,6 +172,76 @@ try AIScanManager.showCamera(petType: .dog, partType: .eye, on: self) { result, 
 }
 ```
 
+### Optional scan outcome (3.4.0)
+
+Set `enableScanOutcome: true` for each scan and register `onScanOutcome`. The callback runs on the main actor once when the scan succeeds, the user cancels, or a final failure occurs. The SDK collects the events in order and returns them together. Omitting the flag or passing `false` keeps the previous behavior. Enabling it without registering a handler delivers no report. The original completion, single-result JSON and multi-photo array keep their existing formats.
+
+```swift
+import AIScan
+import Foundation
+
+try AIScanManager.showCamera(
+    petType: .dog, partType: .eye, on: self,
+    enableScanOutcome: true,
+    onScanOutcome: { outcome in
+        guard let data = try? JSONEncoder().encode(outcome) else { return }
+        // Send data to your app's analytics queue.
+    },
+    completion: { result in
+        // Keep your existing result handler.
+    }
+)
+```
+
+When using `makeCameraViewController`, pass the same flag and call
+`AIScanManager.observeScanOutcome(on: camera) { outcome in /* collect */ }`
+before presentation. It returns `false` for a disabled, unsupported or finished controller. Register one handler per launch and capture the host weakly. The callback receives `AIScanManager.ScanOutcome` (Codable). For example, a retry followed by a final failure encodes as follows.
+
+```json
+{
+  "events": [
+    {"eventName":"CAPTURE_COMPLETED","timestamp":1798502400000},
+    {"eventName":"SCAN_RETRYABLE_ERROR","timestamp":1798502401000,"errorCode":"NETWORK_ERROR"},
+    {"eventName":"SCAN_FAILED","timestamp":1798502407000}
+  ],
+  "error": {"code":"AUTH_ERROR"}
+}
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `events` | Array | Events from this launch in occurrence order. Repeated attempts can produce repeated entries. |
+| `events[].eventName` | String | One of the event names below. |
+| `events[].timestamp` | Int64 | Device time at the event, in milliseconds since the Unix epoch. |
+| `events[].errorCode` | String? | Reason for a retryable error. Omitted for other events. |
+| `error` | Object or null | Final failure only. Null on success, partial success or cancellation. |
+| `error.code` | String | Final failure reason. Uses the same code set as the retry reason. |
+
+| Event | When recorded |
+| --- | --- |
+| `CAPTURE_COMPLETED` | Camera captured a photo or an album photo passed validation. |
+| `ANALYSIS_STARTED` | The server accepted a photo for analysis. |
+| `SCAN_RETRYABLE_ERROR` | An error allows another attempt in the same scan. |
+| `CAPTURE_TIMEOUT` | The capture time limit was reached. |
+| `QUALITY_REJECTED` | A photo must be retaken or selected again. |
+| `SCAN_CANCELLED` | The user exited. This ends the scan without an error. |
+| `SCAN_FAILED` | The scan ended with a final error. Read `error.code`. |
+
+| Code | Meaning |
+| --- | --- |
+| `AUTH_ERROR` | Authentication or app identity validation failed. |
+| `LIMIT_EXCEEDED` | Usage quota exhausted. |
+| `RATE_LIMITED` | Too many requests (HTTP 429). |
+| `NETWORK_ERROR` | Connection failed. |
+| `REQUEST_TIMEOUT` | A request or analysis timed out. |
+| `PERMISSION_DENIED` | Camera access was denied and the user closed the permission prompt. |
+| `ANALYSIS_ERROR` | Upload or analysis failed, including a batch with no successful photos. |
+| `UNKNOWN_ERROR` | Unclassified error. |
+
+Use the existing completion to count successes and inspect each photo. An empty `error` alone does not imply success because cancellation also returns null. With the flag enabled, permission denial is final only when the prompt is closed, and nonrecoverable authentication or quota failures during album validation end the scan. Handle launch errors with `do/catch`. Force-quitting the app can prevent delivery. The report excludes images, identifiers, server responses and raw exception text.
+
+This option controls delivery to your app. The SDK independently collects an installation identifier, scan interactions and performance data for service operation and analytics.
+
 ### Scan consent and original upload identity
 
 Keep both consent options at `nil` until the server rollout enables them for
@@ -268,6 +341,8 @@ are skipped so they do not terminate the app or permanently block capture.
 | `enablesQuestionnaire` | `Bool` | `false` | Presents the SDK questionnaire when enabled. |
 | `allowsAlbum` | `Bool` | `false` | Shows the photo-library entry when enabled. |
 | `enableMultiMode` | `Bool` | `false` | Collects one to four photos for a single ordered-array JSON callback after closing the SDK camera. The host app displays the results. |
+| `enableScanOutcome` | `Bool` | `false` | Enables the per-scan report for this launch. |
+| `onScanOutcome` | `((AIScanManager.ScanOutcome) -> Void)?` | `nil` | Receives the ordered event list and optional terminal error once. |
 | `enableResultView` | `Bool` | `false` | Presents the built-in result UI when explicitly enabled, independently of whether `contractResult` is also delivered. The default receives only the completion callback. |
 | `enablePdfShare` | `Bool` | `true` | Shows the original result-footer action, generates the A4 report, then opens the system share sheet. |
 

@@ -37,6 +37,18 @@ final class MockCameraEngine: NSObject, AISCCameraEngineControlling {
     var measuredSubjectSize = CGSize(width: 270, height: 270)
     var measuredSubjectError: Error?
     private(set) var submittedQuestionnaireAnswers: [[AISCQuestionnaireAnswer]] = []
+    private(set) var preparedPhotos: [(String, Int)] = []
+    func configurePhoto(_ context: AISCScanContext, photoID: String, photoIndex: Int) {
+        preparedPhotos.append((photoID, photoIndex))
+    }
+    private(set) var submittedCounts: [Int] = []
+    func photoBatchDidSubmit(count: Int) { submittedCounts.append(count) }
+    private(set) var finishedCounts: [(Int, Int, [String])] = []
+    func photoBatchDidComplete(count: Int, successCount: Int, diagnosisIdentifiers: [String]) {
+        finishedCounts.append((count, successCount, diagnosisIdentifiers))
+    }
+    private(set) var stoppedAttempts: [Bool] = []
+    func captureAttemptStopped(byUser user: Bool) { stoppedAttempts.append(user) }
     private(set) var resetCaptureAttemptCount = 0
     private(set) var resetCount = 0
     private(set) var cancelCount = 0
@@ -66,6 +78,11 @@ final class MockCameraEngine: NSObject, AISCCameraEngineControlling {
     func diagnoseUploadedPhoto(_ photo: AISCUploadedPhoto, captureIdentifier: String?, photoIndex: Int, photoCount: Int) {
         captureRequests.append((captureIdentifier, photoIndex, photoCount))
         diagnoseUploadedPhoto(photo)
+    }
+
+    private(set) var cameraStarts: [Int] = []
+    func sessionWillBegin(context: AISCScanContext) {
+        cameraStarts.append(cameraAccessRequestCount)
     }
 
     func requestCameraAccess(completion: @escaping (Bool) -> Void) {
@@ -910,9 +927,14 @@ final class AIScanCameraUIStateTests: XCTestCase {
             context: context,
             stackDismisser: MockCameraStackDismisser(),
             transientSurfaceCoordinator: transientCoordinator,
+            enableScanOutcome: true,
             settingsOpener: { settingsOpenCount += 1 }
         )
 
+        var failures = 0
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        camera.onFailure = { _ in failures += 1 }
+        XCTAssertTrue(AIScanManager.observeScanOutcome(on: camera) { outcomes.append($0) })
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = camera
         window.makeKeyAndVisible()
@@ -948,6 +970,8 @@ final class AIScanCameraUIStateTests: XCTestCase {
         }
         XCTAssertEqual(settingsOpenCount, 1)
 
+        XCTAssertEqual(failures, 0)
+        XCTAssertTrue(outcomes.isEmpty)
         engine.cameraAccessGranted = true
         NotificationCenter.default.post(
             name: UIApplication.didBecomeActiveNotification,
@@ -958,6 +982,7 @@ final class AIScanCameraUIStateTests: XCTestCase {
         }
 
         XCTAssertEqual(engine.cameraAccessRequestCount, 2)
+        XCTAssertEqual(engine.cameraStarts, [0, 1])
         XCTAssertEqual(engine.preparedContexts.count, 1)
         XCTAssertEqual(engine.configuredPositions, [.back])
     }
@@ -1394,6 +1419,93 @@ final class AIScanCameraUIStateTests: XCTestCase {
     }
 
     @MainActor
+    func testOutcomeFlushesOnlyOnceOnSuccessEvenWhenReentered() throws {
+        let funnel = AIScanFunnel()
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        funnel.observer = { outcome in
+            outcomes.append(outcome)
+            funnel.cancel()
+            funnel.complete()
+        }
+        funnel.timeout()
+        funnel.captured()
+        funnel.accepted()
+        XCTAssertTrue(outcomes.isEmpty)
+        funnel.complete()
+        funnel.batchFailed()
+        XCTAssertEqual(outcomes.count, 1)
+        let data = try JSONEncoder().encode(XCTUnwrap(outcomes.first))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertTrue(json["error"] is NSNull)
+        let events = try XCTUnwrap(json["events"] as? [[String: Any]])
+        XCTAssertEqual(events.compactMap { $0["eventName"] as? String }, ["CAPTURE_TIMEOUT", "CAPTURE_COMPLETED", "ANALYSIS_STARTED"])
+        XCTAssertTrue(events.allSatisfy { Set($0.keys) == ["eventName", "timestamp"] })
+        XCTAssertEqual(try JSONDecoder().decode(AIScanManager.ScanOutcome.self, from: data).events.count, 3)
+    }
+
+    @MainActor
+    func testOutcomeForAllFailedBatch() throws {
+        let funnel = AIScanFunnel()
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        funnel.observer = { outcomes.append($0) }
+        funnel.batchFailed()
+        funnel.complete()
+        XCTAssertEqual(outcomes.count, 1)
+        let data = try JSONEncoder().encode(XCTUnwrap(outcomes.first))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["error"] as? [String: String], ["code": "ANALYSIS_ERROR"])
+        let events = try XCTUnwrap(json["events"] as? [[String: Any]])
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?["eventName"] as? String, "SCAN_FAILED")
+        XCTAssertNil(events.first?["errorCode"])
+    }
+
+    @MainActor
+    func testOutcomePermissionAndRateLimitsAreSanitized() {
+        let funnel = AIScanFunnel()
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        funnel.observer = { outcomes.append($0) }
+        funnel.retry(NSError(domain: AISCErrorDomain, code: 103, userInfo: [AISCHTTPublicStatusKey: 429]))
+        funnel.failed(AIScanCameraViewControllerError.cameraPermissionDenied)
+        XCTAssertEqual(outcomes.count, 1)
+        XCTAssertEqual(outcomes.first?.events.first?.errorCode, "RATE_LIMITED")
+        XCTAssertNil(outcomes.first?.events.last?.errorCode)
+        XCTAssertEqual(outcomes.first?.error?.code, "PERMISSION_DENIED")
+    }
+
+    @MainActor
+    func testFunnelRetryThenCancelAndTerminalErrors() {
+        let funnel = AIScanFunnel()
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        funnel.observer = { outcomes.append($0) }
+        funnel.failed(NSError(domain: AISCErrorDomain, code: 201, userInfo: [AISCRetryableKey: true]))
+        funnel.retry(NSError(domain: AISCErrorDomain, code: 201))
+        funnel.quality()
+        XCTAssertTrue(outcomes.isEmpty)
+        funnel.cancel()
+        funnel.timeout()
+        funnel.cancel()
+        XCTAssertEqual(outcomes.count, 1)
+        XCTAssertNil(outcomes.first?.error)
+        let events = outcomes.first?.events ?? []
+        XCTAssertEqual(events.map { $0.eventName }, ["SCAN_RETRYABLE_ERROR", "QUALITY_REJECTED", "SCAN_CANCELLED"])
+        XCTAssertEqual(events.first?.errorCode, "REQUEST_TIMEOUT")
+        XCTAssertTrue(events.dropFirst().allSatisfy { $0.timestamp > 0 && $0.errorCode == nil })
+        for (number, code) in [(101, "AUTH_ERROR"), (103, "LIMIT_EXCEEDED"), (200, "NETWORK_ERROR"),
+                               (201, "REQUEST_TIMEOUT"), (500, "ANALYSIS_ERROR"), (999, "UNKNOWN_ERROR")] {
+            let attempt = AIScanFunnel()
+            outcomes.removeAll()
+            attempt.observer = { outcomes.append($0) }
+            attempt.failed(NSError(domain: AISCErrorDomain, code: number))
+            attempt.cancel()
+            XCTAssertEqual(outcomes.count, 1)
+            XCTAssertEqual(outcomes.first?.events.map { $0.eventName }, ["SCAN_FAILED"])
+            XCTAssertNil(outcomes.first?.events.first?.errorCode)
+            XCTAssertEqual(outcomes.first?.error?.code, code)
+        }
+    }
+
+    @MainActor
     func testCameraTimeoutResetsCoreAndPresentsOnlyOnce() throws {
         let engine = MockCameraEngine()
         let controller = AIScanCameraController(cameraEngine: engine)
@@ -1405,8 +1517,11 @@ final class AIScanCameraUIStateTests: XCTestCase {
             cameraController: controller,
             context: context,
             stackDismisser: MockCameraStackDismisser(),
+            enableScanOutcome: true,
             monotonicTime: { clock.now }
         )
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        XCTAssertTrue(AIScanManager.observeScanOutcome(on: camera) { outcomes.append($0) })
         camera.beginsScanningAutomatically = false
 
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -1428,6 +1543,13 @@ final class AIScanCameraUIStateTests: XCTestCase {
                 accessibilityIdentifier: "aiscan.camera.timeover"
             )
         )
+        XCTAssertTrue(outcomes.isEmpty)
+        let surface = try XCTUnwrap(camera.children.compactMap { $0 as? CameraViewController }.first)
+        surface.onClose?()
+        XCTAssertEqual(outcomes.count, 1)
+        let events = try XCTUnwrap(outcomes.first?.events)
+        XCTAssertEqual(events.map { $0.eventName }, ["CAPTURE_TIMEOUT", "SCAN_CANCELLED"])
+        XCTAssertTrue(events.allSatisfy { $0.timestamp > 0 })
     }
 
     @MainActor
@@ -1511,6 +1633,7 @@ final class AIScanCameraUIStateTests: XCTestCase {
         camera.beginCaptureAttempt()
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
 
+        XCTAssertEqual(engine.stoppedAttempts, [false])
         XCTAssertFalse(engine.automaticallyCapturesReadyFrames)
         XCTAssertEqual(engine.resetCaptureAttemptCount, 1)
         clock.now += 60
@@ -3766,13 +3889,27 @@ final class AIScanCameraUIStateTests: XCTestCase {
     }
 
     @MainActor
+    func testScanObserverRequiresExplicitLaunchOptIn() {
+        let context = AISCScanContext()
+        context.petType = .dog
+        context.partType = .eye
+        let camera = AIScanCameraViewController(
+            cameraController: AIScanCameraController(cameraEngine: MockCameraEngine()),
+            context: context
+        )
+        XCTAssertFalse(AIScanManager.observeScanOutcome(on: camera) { _ in XCTFail("Unexpected event") })
+    }
+
+    @MainActor
     func testNonRetryableAppIdentityMismatchShowsCloseWithoutRetryAndFailsOnce() async throws {
         let engine = MockCameraEngine()
         let controller = AIScanCameraController(cameraEngine: engine)
         let context = AISCScanContext()
         context.petType = .dog
         context.partType = .eye
-        let camera = AIScanCameraViewController(cameraController: controller, context: context)
+        let camera = AIScanCameraViewController(cameraController: controller, context: context, stackDismisser: MockCameraStackDismisser(), enableScanOutcome: true)
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        XCTAssertTrue(AIScanManager.observeScanOutcome(on: camera) { outcomes.append($0) })
         camera.beginsScanningAutomatically = false
         var failureCount = 0
         camera.onFailure = { _ in failureCount += 1 }
@@ -3809,6 +3946,12 @@ final class AIScanCameraUIStateTests: XCTestCase {
                 accessibilityIdentifier: "aiscan.camera.retry"
             )
         )
+        XCTAssertEqual(outcomes.count, 1)
+        let events = try XCTUnwrap(outcomes.first?.events)
+        XCTAssertEqual(events.map { $0.eventName }, ["SCAN_FAILED"])
+        XCTAssertTrue(events.allSatisfy { $0.timestamp > 0 })
+        XCTAssertNil(events.first?.errorCode)
+        XCTAssertEqual(outcomes.first?.error?.code, "AUTH_ERROR")
     }
 
     @MainActor
@@ -3825,8 +3968,11 @@ final class AIScanCameraUIStateTests: XCTestCase {
             cameraController: controller,
             context: context,
             stackDismisser: stackDismisser,
-            transientSurfaceCoordinator: surfaceCoordinator
+            transientSurfaceCoordinator: surfaceCoordinator,
+            enableScanOutcome: true
         )
+        var reports: [AIScanManager.ScanOutcome] = []
+        XCTAssertTrue(AIScanManager.observeScanOutcome(on: camera) { reports.append($0) })
         camera.beginsScanningAutomatically = false
 
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -3863,6 +4009,10 @@ final class AIScanCameraUIStateTests: XCTestCase {
         camera.aiscanCameraController(controller, didProduce: result)
 
         await fulfillment(of: [completed], timeout: 2)
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(reports.first?.events.map(\.eventName), ["CAPTURE_COMPLETED"])
+        XCTAssertNil(reports.first?.error)
+        XCTAssertFalse(AIScanManager.observeScanOutcome(on: camera) { _ in XCTFail("Late callback") })
         XCTAssertEqual(completionCount, 1)
         XCTAssertEqual(engine.resultVisibleCount, 0)
         XCTAssertEqual(engine.cancelCount, 0)
@@ -3908,8 +4058,11 @@ final class AIScanCameraUIStateTests: XCTestCase {
             cameraController: controller,
             context: context,
             stackDismisser: stackDismisser,
-            transientSurfaceCoordinator: surfaceCoordinator
+            transientSurfaceCoordinator: surfaceCoordinator,
+            enableScanOutcome: true
         )
+        var outcomes: [AIScanManager.ScanOutcome] = []
+        XCTAssertTrue(AIScanManager.observeScanOutcome(on: camera) { outcomes.append($0) })
         camera.beginsScanningAutomatically = false
         var resultCount = 0
         var failureCount = 0
@@ -3927,6 +4080,9 @@ final class AIScanCameraUIStateTests: XCTestCase {
             controller,
             didCapture: makeEvaluation(captureAllowed: true)
         )
+        camera.aiscanCameraController(controller, didUpdateDiagnosisProgress: 0.55)
+        camera.aiscanCameraController(controller, didUpdateDiagnosisProgress: 0.65)
+        camera.aiscanCameraController(controller, didUpdateDiagnosisProgress: 0.85)
         camera.aiscanCameraController(controller, didCapturePreview: UIImage())
         try await Task.sleep(nanoseconds: 100_000_000)
 
@@ -4004,6 +4160,13 @@ final class AIScanCameraUIStateTests: XCTestCase {
         XCTAssertTrue(engine.automaticallyCapturesReadyFrames)
         XCTAssertEqual(resultCount, 0)
         XCTAssertEqual(stackDismisser.callCount, 0)
+        XCTAssertTrue(outcomes.isEmpty)
+        let surface = try XCTUnwrap(camera.children.compactMap { $0 as? CameraViewController }.first)
+        surface.onClose?()
+        XCTAssertEqual(outcomes.count, 1)
+        let events = try XCTUnwrap(outcomes.first?.events)
+        XCTAssertEqual(events.map { $0.eventName }, ["CAPTURE_COMPLETED", "ANALYSIS_STARTED", "QUALITY_REJECTED", "SCAN_CANCELLED"])
+        XCTAssertTrue(events.allSatisfy { $0.timestamp > 0 })
     }
 
     private func fontName(in label: UILabel) throws -> String {

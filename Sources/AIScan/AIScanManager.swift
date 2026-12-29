@@ -9,6 +9,19 @@ import AIScanReferenceUI
 /// High-level, display-safe entry point for the secure AIScan SDK.
 @MainActor
 public enum AIScanManager {
+    public typealias ScanEvent = AIScanFunnelEvent
+    public typealias ScanOutcome = AIScanOutcome
+
+    /// Attach before presenting the controller returned by makeCameraViewController.
+    /// Returns false unless enableScanOutcome was set at launch and the scan is active.
+    /// The observer runs on the main actor. Capture the host weakly.
+    @discardableResult
+    public static func observeScanOutcome(on controller: UIViewController,
+                                         _ observer: ((ScanOutcome) -> Void)?) -> Bool {
+        guard let camera = controller as? AIScanCameraViewController else { return false }
+        return camera.attachScanObserver(observer)
+    }
+
     private static var configurationTemplate: AISCConfiguration?
     private static let pdfExportCoordinator = AIScanPDFExportCoordinator()
 
@@ -125,6 +138,59 @@ public enum AIScanManager {
         resultViewController: (UIViewController & AIScanResultViewControlling)? = nil,
         completion: ((Result<AIScanResult, Error>) -> Void)? = nil
     ) throws -> UIViewController {
+        try makeCameraViewController(
+            petType: petType,
+            partType: partType,
+            analysisSubpart: analysisSubpart,
+            analysisPosition: analysisPosition,
+            petId: petId,
+            petName: petName,
+            petBreedName: petBreedName,
+            petBirthday: petBirthday,
+            petGender: petGender,
+            userId: userId,
+            recordId: recordId,
+            trainingConsent: trainingConsent,
+            hospitalViewConsent: hospitalViewConsent,
+            displayMetadata: displayMetadata,
+            guideUrl: guideUrl,
+            enablesQuestionnaire: enablesQuestionnaire,
+            allowsAlbum: allowsAlbum,
+            enableMultiMode: enableMultiMode,
+            enableScanOutcome: false,
+            enableResultView: enableResultView,
+            enablePdfShare: enablePdfShare,
+            resultViewController: resultViewController,
+            completion: completion
+        )
+    }
+
+    /// Opt in per scan. Existing overloads forward false and preserve their original signatures.
+    public static func makeCameraViewController(
+        petType: PetType,
+        partType: PartType,
+        analysisSubpart: String? = nil,
+        analysisPosition: String? = nil,
+        petId: String? = nil,
+        petName: String? = nil,
+        petBreedName: String? = nil,
+        petBirthday: String? = nil,
+        petGender: String? = nil,
+        userId: String? = nil,
+        recordId: String? = nil,
+        trainingConsent: Bool? = nil,
+        hospitalViewConsent: Bool? = nil,
+        displayMetadata: [String: String]? = nil,
+        guideUrl: String? = nil,
+        enablesQuestionnaire: Bool = false,
+        allowsAlbum: Bool = false,
+        enableMultiMode: Bool = false,
+        enableScanOutcome: Bool,
+        enableResultView: Bool = false,
+        enablePdfShare: Bool = true,
+        resultViewController: (UIViewController & AIScanResultViewControlling)? = nil,
+        completion: ((Result<AIScanResult, Error>) -> Void)? = nil
+    ) throws -> UIViewController {
         guard let configurationTemplate else {
             throw AIScanManagerError.notConfigured
         }
@@ -142,12 +208,15 @@ public enum AIScanManager {
         context.hospitalViewConsent = hospitalViewConsent.map { NSNumber(value: $0) }
         context.displayMetadata = displayMetadata
         context.questionnaireEnabled = enablesQuestionnaire
+        context.configureCapture(multi: enableMultiMode, allowsAlbum: allowsAlbum,
+                                 resultView: enableResultView)
 
         let camera = AIScanCameraViewController(
             configuration: copyConfiguration(configurationTemplate),
             context: context,
             allowsAlbum: allowsAlbum,
             enableMultiMode: enableMultiMode,
+            enableScanOutcome: enableScanOutcome,
             guideUrl: guideUrl
         )
         let completionGate = AIScanManagerCompletionGate(completion: completion)
@@ -346,6 +415,63 @@ public enum AIScanManager {
         resultViewController: (UIViewController & AIScanResultViewControlling)? = nil,
         completion: ((Result<AIScanResult, Error>) -> Void)? = nil
     ) throws -> UIViewController {
+        try showCamera(
+            petType: petType,
+            partType: partType,
+            on: presentingViewController,
+            analysisSubpart: analysisSubpart,
+            analysisPosition: analysisPosition,
+            petId: petId,
+            petName: petName,
+            petBreedName: petBreedName,
+            petBirthday: petBirthday,
+            petGender: petGender,
+            userId: userId,
+            recordId: recordId,
+            trainingConsent: trainingConsent,
+            hospitalViewConsent: hospitalViewConsent,
+            displayMetadata: displayMetadata,
+            guideUrl: guideUrl,
+            enablesQuestionnaire: enablesQuestionnaire,
+            allowsAlbum: allowsAlbum,
+            enableMultiMode: enableMultiMode,
+            enableScanOutcome: false,
+            enableResultView: enableResultView,
+            enablePdfShare: enablePdfShare,
+            resultViewController: resultViewController,
+            completion: completion
+        )
+    }
+
+    /// Opt in per scan. Existing overloads forward false and preserve their original signatures.
+    @discardableResult
+    public static func showCamera(
+        petType: PetType,
+        partType: PartType,
+        on presentingViewController: UIViewController,
+        analysisSubpart: String? = nil,
+        analysisPosition: String? = nil,
+        petId: String? = nil,
+        petName: String? = nil,
+        petBreedName: String? = nil,
+        petBirthday: String? = nil,
+        petGender: String? = nil,
+        userId: String? = nil,
+        recordId: String? = nil,
+        trainingConsent: Bool? = nil,
+        hospitalViewConsent: Bool? = nil,
+        displayMetadata: [String: String]? = nil,
+        guideUrl: String? = nil,
+        enablesQuestionnaire: Bool = false,
+        allowsAlbum: Bool = false,
+        enableMultiMode: Bool = false,
+        enableScanOutcome: Bool,
+        enableResultView: Bool = false,
+        enablePdfShare: Bool = true,
+        resultViewController: (UIViewController & AIScanResultViewControlling)? = nil,
+        onScanOutcome: ((ScanOutcome) -> Void)? = nil,
+        completion: ((Result<AIScanResult, Error>) -> Void)? = nil
+    ) throws -> UIViewController {
         let camera = try makeCameraViewController(
             petType: petType,
             partType: partType,
@@ -365,11 +491,13 @@ public enum AIScanManager {
             enablesQuestionnaire: enablesQuestionnaire,
             allowsAlbum: allowsAlbum,
             enableMultiMode: enableMultiMode,
+            enableScanOutcome: enableScanOutcome,
             enableResultView: enableResultView,
             enablePdfShare: enablePdfShare,
             resultViewController: resultViewController,
             completion: completion
         )
+        observeScanOutcome(on: camera, onScanOutcome)
         presentingViewController.present(camera, animated: true)
         return camera
     }
@@ -474,6 +602,60 @@ public enum AIScanManager {
             enablesQuestionnaire: enablesQuestionnaire,
             allowsAlbum: allowsAlbum,
             enableMultiMode: enableMultiMode,
+            enableScanOutcome: false,
+            enableResultView: enableResultView,
+            enablePdfShare: enablePdfShare,
+            resultViewController: resultViewController,
+            completion: completion
+        )
+    }
+
+    /// Opt in per scan. Existing overloads forward false and preserve their original signatures.
+    public static func makeCameraViewController(
+        petType: PetType,
+        partType: PartType,
+        analysisSubpart: String? = nil,
+        analysisPosition: String? = nil,
+        petId: String? = nil,
+        petName: String? = nil,
+        petBreedName: String? = nil,
+        petBirthday: String? = nil,
+        petGender: String? = nil,
+        userId: String? = nil,
+        recordId: String? = nil,
+        trainingConsent: Bool? = nil,
+        hospitalViewConsent: Bool? = nil,
+        displayMetadata: [String: String]? = nil,
+        guideUrl: String? = nil,
+        enablesQuestionnaire: Bool = false,
+        allowsAlbum: Bool = false,
+        enableMultiMode: Bool = false,
+        enableScanOutcome: Bool,
+        enableResultView: Bool = false,
+        enablePdfShare: Bool = true,
+        resultViewController: (UIViewController & AIScanResultViewControlling)? = nil,
+        completion: @escaping (String?, Error?) -> Void
+    ) throws -> UIViewController {
+        try makeCameraViewController(
+            petType: petType,
+            partType: partType,
+            analysisSubpart: analysisSubpart,
+            analysisPosition: analysisPosition,
+            petId: petId,
+            petName: petName,
+            petBreedName: petBreedName,
+            petBirthday: petBirthday,
+            petGender: petGender,
+            userId: userId,
+            recordId: recordId,
+            trainingConsent: trainingConsent,
+            hospitalViewConsent: hospitalViewConsent,
+            displayMetadata: displayMetadata,
+            guideUrl: guideUrl,
+            enablesQuestionnaire: enablesQuestionnaire,
+            allowsAlbum: allowsAlbum,
+            enableMultiMode: enableMultiMode,
+            enableScanOutcome: enableScanOutcome,
             enableResultView: enableResultView,
             enablePdfShare: enablePdfShare,
             resultViewController: resultViewController,
@@ -580,9 +762,68 @@ public enum AIScanManager {
             enablesQuestionnaire: enablesQuestionnaire,
             allowsAlbum: allowsAlbum,
             enableMultiMode: enableMultiMode,
+            enableScanOutcome: false,
             enableResultView: enableResultView,
             enablePdfShare: enablePdfShare,
             resultViewController: resultViewController,
+            completion: completion
+        )
+    }
+
+    /// Opt in per scan. Existing overloads forward false and preserve their original signatures.
+    @discardableResult
+    public static func showCamera(
+        petType: PetType,
+        partType: PartType,
+        on presentingViewController: UIViewController,
+        analysisSubpart: String? = nil,
+        analysisPosition: String? = nil,
+        petId: String? = nil,
+        petName: String? = nil,
+        petBreedName: String? = nil,
+        petBirthday: String? = nil,
+        petGender: String? = nil,
+        userId: String? = nil,
+        recordId: String? = nil,
+        trainingConsent: Bool? = nil,
+        hospitalViewConsent: Bool? = nil,
+        displayMetadata: [String: String]? = nil,
+        guideUrl: String? = nil,
+        enablesQuestionnaire: Bool = false,
+        allowsAlbum: Bool = false,
+        enableMultiMode: Bool = false,
+        enableScanOutcome: Bool,
+        enableResultView: Bool = false,
+        enablePdfShare: Bool = true,
+        resultViewController: (UIViewController & AIScanResultViewControlling)? = nil,
+        onScanOutcome: ((ScanOutcome) -> Void)? = nil,
+        completion: @escaping (String?, Error?) -> Void
+    ) throws -> UIViewController {
+        try showCamera(
+            petType: petType,
+            partType: partType,
+            on: presentingViewController,
+            analysisSubpart: analysisSubpart,
+            analysisPosition: analysisPosition,
+            petId: petId,
+            petName: petName,
+            petBreedName: petBreedName,
+            petBirthday: petBirthday,
+            petGender: petGender,
+            userId: userId,
+            recordId: recordId,
+            trainingConsent: trainingConsent,
+            hospitalViewConsent: hospitalViewConsent,
+            displayMetadata: displayMetadata,
+            guideUrl: guideUrl,
+            enablesQuestionnaire: enablesQuestionnaire,
+            allowsAlbum: allowsAlbum,
+            enableMultiMode: enableMultiMode,
+            enableScanOutcome: enableScanOutcome,
+            enableResultView: enableResultView,
+            enablePdfShare: enablePdfShare,
+            resultViewController: resultViewController,
+            onScanOutcome: onScanOutcome,
             completion: legacyStringCompletion(completion)
         )
     }

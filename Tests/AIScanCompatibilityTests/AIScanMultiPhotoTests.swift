@@ -81,6 +81,12 @@ final class AIScanMultiPhotoTests: XCTestCase {
 
     func testPreuploadsImmediatelyThenStartsFourAnalysesWithoutWaitingForOneAnother() async throws {
         let (coordinator, engines) = fixture(4)
+        let parentEngine = MockCameraEngine()
+        let parent = AIScanCameraController(cameraEngine: parentEngine)
+        coordinator.captureParent = parent
+        defer { withExtendedLifetime(parent) {} }
+        var accepted = 0
+        coordinator.onAccepted = { accepted += 1 }
         var callbacks: [[AIScanMultiPhotoOutcome]] = []
         coordinator.onComplete = { callbacks.append($0) }
         for index in 0..<4 { XCTAssertTrue(append(coordinator, position: index % 2 == 0 ? "left" : "right")) }
@@ -98,7 +104,13 @@ final class AIScanMultiPhotoTests: XCTestCase {
         XCTAssertEqual(engines.compactMap { $0.captureRequests.first?.id }, Array(repeating: captureID, count: 4))
         XCTAssertEqual(engines.compactMap { $0.captureRequests.first?.index }, [1, 2, 3, 4])
         XCTAssertEqual(engines.compactMap { $0.captureRequests.first?.count }, [4, 4, 4, 4])
+        XCTAssertEqual(parentEngine.preparedPhotos.map { $0.1 }, [1, 2, 3, 4])
+        XCTAssertEqual(parentEngine.preparedPhotos.map { $0.0 }, coordinator.items.map(\.id))
+        XCTAssertEqual(parentEngine.submittedCounts, [4])
         for index in [3, 1, 2] {
+            let job = coordinator.items[index]
+            job.aiscanCameraController(job.controller, didUpdateDiagnosisProgress: 0.65)
+            job.aiscanCameraController(job.controller, didUpdateDiagnosisProgress: 0.82)
             engines[index].emitResult(AISCDisplayResult(status: "completed", diagnosisID: "diag-\(index)", symptoms: []))
         }
         try await drain()
@@ -106,6 +118,11 @@ final class AIScanMultiPhotoTests: XCTestCase {
         engines[0].emitFailure(NSError(domain: AISCErrorDomain, code: AISCErrorCode.requestTimedOut.rawValue))
         try await drain()
         XCTAssertEqual(callbacks.count, 1)
+        XCTAssertEqual(accepted, 3)
+        XCTAssertEqual(parentEngine.finishedCounts.count, 1)
+        XCTAssertEqual(parentEngine.finishedCounts.first?.0, 4)
+        XCTAssertEqual(parentEngine.finishedCounts.first?.1, 3)
+        XCTAssertEqual(parentEngine.finishedCounts.first?.2, ["diag-1", "diag-2", "diag-3"])
         XCTAssertEqual(callbacks[0].map(\.photoIndex), [1, 2, 3, 4])
         XCTAssertEqual(callbacks[0].compactMap { $0.result?.diagnosisID }, ["diag-1", "diag-2", "diag-3"])
         XCTAssertNotNil(callbacks[0][0].error)

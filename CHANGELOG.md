@@ -1,6 +1,11 @@
 # Changelog
 
-## 3.3.0 candidate
+## 3.4.0
+
+- Enable `enableScanOutcome` and register `onScanOutcome` to receive one ordered event list and an optional terminal error when a scan ends. Existing result callbacks and single- and multi-photo JSON formats are unchanged. The option defaults to off.
+- `enableScanOutcome`을 켜고 `onScanOutcome`을 등록하면 스캔 종료 시 이벤트 목록과 최종 오류를 한 번 받습니다. 기본값은 꺼짐이며 기존 결과 콜백과 단건·다중 촬영 JSON 형식은 그대로 유지합니다.
+
+## 3.3.0
 
 ### English
 

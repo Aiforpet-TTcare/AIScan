@@ -157,6 +157,17 @@ public final class AIScanCameraViewController: UIViewController {
     public let enableMultiMode: Bool
     public var onFailure: ((Error) -> Void)?
     public var onClose: (() -> Void)?
+    private let enableScanOutcome: Bool
+    private let funnel: AIScanFunnel?
+    private var analysisAccepted = false
+
+    @_spi(AIScanLifecycle)
+    public func attachScanObserver(_ observer: ((AIScanOutcome) -> Void)?) -> Bool {
+        guard let funnel, !funnel.ended else { return false }
+        funnel.observer = observer
+        return true
+    }
+
 
     private let cameraSurface: CameraViewController
     private let overlayController: TTOverlayViewController
@@ -213,12 +224,25 @@ public final class AIScanCameraViewController: UIViewController {
         enableMultiMode: Bool = false,
         guideUrl: String? = nil
     ) {
+        self.init(configuration: configuration, context: context, allowsAlbum: allowsAlbum,
+                  enableMultiMode: enableMultiMode, enableScanOutcome: false, guideUrl: guideUrl)
+    }
+
+    public convenience init(
+        configuration: AISCConfiguration,
+        context: AISCScanContext,
+        allowsAlbum: Bool = true,
+        enableMultiMode: Bool = false,
+        enableScanOutcome: Bool,
+        guideUrl: String? = nil
+    ) {
         self.init(
             cameraController: AIScanCameraController(configuration: configuration),
             context: context,
             stackDismisser: AIScanUIKitCameraStackDismisser(),
             allowsAlbum: allowsAlbum,
             enableMultiMode: enableMultiMode,
+            enableScanOutcome: enableScanOutcome,
             guideUrl: guideUrl,
             multiPhotoControllerFactory: { AIScanCameraController(configuration: configuration) }
         )
@@ -244,6 +268,7 @@ public final class AIScanCameraViewController: UIViewController {
         transientSurfaceCoordinator: AIScanTransientSurfaceCoordinating? = nil,
         allowsAlbum: Bool = true,
         enableMultiMode: Bool = false,
+        enableScanOutcome: Bool = false,
         guideUrl: String? = nil,
         multiPhotoControllerFactory: (() -> AIScanCameraController)? = nil,
         settingsOpener: @escaping @MainActor () -> Void = {
@@ -264,9 +289,12 @@ public final class AIScanCameraViewController: UIViewController {
             && context.analysisPosition == nil
         self.allowsAlbum = allowsAlbum
         self.enableMultiMode = enableMultiMode
+        self.enableScanOutcome = enableScanOutcome
+        self.funnel = enableScanOutcome ? AIScanFunnel() : nil
         hostGuideURL = guideUrl
         if enableMultiMode, let multiPhotoControllerFactory {
             multiCoordinator = AIScanMultiPhotoCoordinator(makeController: multiPhotoControllerFactory)
+            multiCoordinator?.captureParent = cameraController
         }
         self.monotonicTime = monotonicTime
         super.init(nibName: nil, bundle: nil)
@@ -454,6 +482,7 @@ public final class AIScanCameraViewController: UIViewController {
     private func beginScanningIfNeeded() {
         guard !didBeginScanning else { return }
         didBeginScanning = true
+        cameraController.sessionWillBegin(context: scanContext)
         Task { [weak self] in
             let granted = await self?.cameraController.requestCameraAccess() ?? false
             guard let self, !self.isClosed, !Task.isCancelled else { return }
@@ -569,7 +598,7 @@ public final class AIScanCameraViewController: UIViewController {
         guideController?.dismissGuide()
         guard guideController == nil else { return }
         if captureAttemptState.isActive {
-            cancelCaptureAttempt()
+            cancelCaptureAttempt(byUser: true)
         } else {
             beginCaptureAttempt()
         }
@@ -585,7 +614,8 @@ public final class AIScanCameraViewController: UIViewController {
         startCaptureAttemptTimer()
     }
 
-    private func cancelCaptureAttempt() {
+    private func cancelCaptureAttempt(byUser user: Bool = false) {
+        cameraController.captureAttemptStopped(byUser: user)
         captureAttemptState.cancel()
         cameraController.automaticallyCapturesReadyFrames = false
         cameraController.resetCaptureAttempt()
@@ -626,6 +656,7 @@ public final class AIScanCameraViewController: UIViewController {
             return
         case .timedOut:
             cameraController.captureAttemptTimedOut()
+            funnel?.timeout()
         }
         cameraController.resetCaptureAttempt()
         stopCaptureAttemptUI()
@@ -688,9 +719,16 @@ public final class AIScanCameraViewController: UIViewController {
         cameraController.stopRunning()
     }
 
-    private func close() {
+    private func close(reason: String = "close_button") {
         guard !isClosed else { return }
         isClosed = true
+        if enableScanOutcome && reason == "permission_close" {
+            funnel?.failed(AIScanCameraViewControllerError.cameraPermissionDenied)
+            onFailure?(AIScanCameraViewControllerError.cameraPermissionDenied)
+        } else {
+            funnel?.cancel()
+        }
+        cameraController.sessionWillEnd(reason: reason)
         multiPreviewTimer?.invalidate()
         multiPreviewTimer = nil
         multiCoordinator?.cancel()
@@ -729,7 +767,11 @@ public final class AIScanCameraViewController: UIViewController {
         pendingQuestionnaire = nil
         cameraSurface.setPreparing(false)
         stopCaptureAttemptUI()
-        onFailure?(error)
+        // Permission settings can return to the same camera. Count denial only at exit.
+        if !enableScanOutcome || !(error is AIScanCameraViewControllerError) {
+            funnel?.failed(error)
+            onFailure?(error)
+        }
         let permissionDenied = error is AIScanCameraViewControllerError
         let retryable = (error as NSError).userInfo[AISCRetryableKey] as? Bool == true
         let message = AIScanCameraStrings.displayMessage(for: error)
@@ -739,6 +781,7 @@ public final class AIScanCameraViewController: UIViewController {
             if permissionDenied {
                 self.presentOriginalPermission(message: message)
             } else if retryable {
+                self.funnel?.retry(error)
                 self.presentOriginalRetry(message: message)
             } else {
                 self.presentOriginalFailure(message: message)
@@ -754,7 +797,7 @@ public final class AIScanCameraViewController: UIViewController {
             secondaryTitle: AIScanCameraStrings.localized(.close),
             primaryAccessibilityIdentifier: "aiscan.camera.settings",
             onPrimary: { [weak self] in self?.openCameraSettings() },
-            onSecondary: { [weak self] in self?.close() }
+            onSecondary: { [weak self] in self?.close(reason: "permission_close") }
         )
         present(
             AIScanLegacyPopupContainer(
@@ -849,7 +892,7 @@ public final class AIScanCameraViewController: UIViewController {
             subtitle: message,
             primaryTitle: AIScanCameraStrings.localized(.close),
             secondaryTitle: nil,
-            onPrimary: { [weak self] in self?.close() },
+            onPrimary: { [weak self] in self?.close(reason: "error") },
             onSecondary: nil
         )
         present(AIScanLegacyPopupContainer(content: popup), animated: false)
@@ -984,6 +1027,10 @@ public final class AIScanCameraViewController: UIViewController {
             initialPosition: scanContext.analysisPosition,
             partType: scanContext.partType
         )
+        if enableScanOutcome {
+            album.onPhotoAccepted = { [weak self] in self?.funnel?.captured() }
+            album.onQualityRejected = { [weak self] in self?.funnel?.quality() }
+        }
         album.onInspect = { [weak self] photo, completion in
             guard let self, !self.isClosed else { return }
             self.cameraController.inspectAlbumPhoto(photo, part: self.scanContext.partType, completion: completion)
@@ -1021,6 +1068,7 @@ public final class AIScanCameraViewController: UIViewController {
                 album.setAnalyzing(false)
                 return
             }
+            self.analysisAccepted = false
             self.isDiagnosingAlbum = true
             self.pendingAlbumProgress = nil
             self.capturedPreviewImage = nil
@@ -1053,6 +1101,14 @@ public final class AIScanCameraViewController: UIViewController {
             fail(error)
             return
         }
+        let ns = error as NSError
+        if enableScanOutcome, ns.domain == AISCErrorDomain && [101, 102, 103, 104].contains(ns.code)
+            && ns.userInfo[AISCRetryableKey] as? Bool != true {
+            isDiagnosingAlbum = false
+            fail(error)
+            return
+        }
+        funnel?.retry(error)
         _ = captureAttemptState.markFailed()
         _ = captureAttemptState.prepareForRetry()
         cameraController.resetCaptureAttempt()
@@ -1069,6 +1125,7 @@ public final class AIScanCameraViewController: UIViewController {
 
     private func handleAlbumRetake(_ result: AISCDisplayResult) {
         guard let albumController else { return }
+        funnel?.quality()
         _ = captureAttemptState.markNeedsRetake()
         _ = captureAttemptState.prepareForRetry()
         cameraController.resetCaptureAttempt()
@@ -1255,6 +1312,9 @@ public final class AIScanCameraViewController: UIViewController {
     }
 
     private func configureMultiModeCallbacks() {
+        if enableScanOutcome {
+            multiCoordinator?.onAccepted = { [weak self] in self?.funnel?.accepted() }
+        }
         multiCoordinator?.onChange = { [weak self] in self?.updateMultiPhotoUI() }
         multiCoordinator?.onQuestionnaire = { [weak self] questionnaire, completion in
             guard let self, !self.isClosed else { return }
@@ -1272,6 +1332,11 @@ public final class AIScanCameraViewController: UIViewController {
             self.dismissPresentedSurface { [weak self] in
                 guard let self, !self.isClosed else { return }
                 self.progressController = nil
+                if !outcomes.contains(where: { $0.result?.requiresRetake == false }) {
+                    self.cameraController.sessionWillEnd(reason: "error")
+                    self.funnel?.batchFailed()
+                }
+                self.funnel?.complete()
                 self.onMultiResults?(outcomes)
             }
         }
@@ -1333,7 +1398,7 @@ public final class AIScanCameraViewController: UIViewController {
         }
         do {
             let input = try cameraController.makePhotoInput(image)
-            guard coordinator.append(input: input, preview: image, context: context) else { return }
+            guard coordinator.append(input: input, preview: image, context: context, fromAlbum: true) else { return }
         } catch {
             album.setAnalyzing(false)
             album.setValidationMessage(AIScanCameraStrings.displayMessage(for: error))
@@ -1408,6 +1473,8 @@ extension AIScanCameraViewController: AIScanCameraControllerDelegate {
     public func aiscanCameraController(_ controller: AIScanCameraController, didCapture evaluation: AISCFrameEvaluation) {
         guard captureAttemptState.markDiagnosing() else { return }
         stopCaptureAttemptUI()
+        analysisAccepted = false
+        funnel?.captured()
         cameraSurface.flashCapture()
         cameraSurface.setPreparing(true)
         stopCameraSession()
@@ -1460,6 +1527,11 @@ extension AIScanCameraViewController: AIScanCameraControllerDelegate {
 
     public func aiscanCameraController(_ controller: AIScanCameraController, didUpdateDiagnosisProgress progress: Double) {
         guard captureAttemptState.phase == .diagnosing else { return }
+        // Core publishes 0.65 on job acceptance, then may repeat it during polling.
+        if enableScanOutcome && progress >= 0.65 && !analysisAccepted {
+            analysisAccepted = true
+            funnel?.accepted()
+        }
         if albumController != nil, isAlbumSelectionPresented {
             pendingAlbumProgress = progress
             return
@@ -1494,6 +1566,7 @@ extension AIScanCameraViewController: AIScanCameraControllerDelegate {
                 self.startCameraSession()
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.isClosed else { return }
+                    self.funnel?.quality()
                     self.presentOriginalRetake(reasonCode: result.retakeReasonCode)
                 }
             }
@@ -1513,6 +1586,7 @@ extension AIScanCameraViewController: AIScanCameraControllerDelegate {
         dismissPresentedSurface { [weak self] in
             guard let self, !self.isClosed else { return }
             self.progressController = nil
+            self.funnel?.complete()
             self.onResult?(result)
         }
     }
