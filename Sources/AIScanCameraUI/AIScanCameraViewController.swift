@@ -202,6 +202,7 @@ public final class AIScanCameraViewController: UIViewController {
     private var shouldResumeCameraAfterForeground = false
     private var isApplicationInBackground = false
     private var isClosed = false
+    private var pendingHostDismissal = false
     private var isTorchEnabled = false
     private var captureAttemptState = AIScanCaptureAttemptState()
     private var captureAttemptTimer: Timer?
@@ -355,6 +356,7 @@ public final class AIScanCameraViewController: UIViewController {
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        pendingHostDismissal = false
         isCameraViewHidden = false
         if shouldResumeCameraAfterAppearance {
             shouldResumeCameraAfterAppearance = false
@@ -375,6 +377,10 @@ public final class AIScanCameraViewController: UIViewController {
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // A full-screen album or guide also hides the camera. Only a completed
+        // dismissal or removal from the host ends the scan.
+        pendingHostDismissal = funnel?.ended == false && !isClosed &&
+            (isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true)
         isCameraViewHidden = true
         if isCameraSessionRunning, didPrepareSession, canRunLiveCamera {
             shouldResumeCameraAfterAppearance = true
@@ -383,6 +389,14 @@ public final class AIScanCameraViewController: UIViewController {
             }
         }
         stopCameraSession()
+    }
+
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard pendingHostDismissal else { return }
+        pendingHostDismissal = false
+        guard funnel?.ended == false else { return }
+        close(dismissCamera: false)
     }
 
     deinit {
@@ -719,7 +733,7 @@ public final class AIScanCameraViewController: UIViewController {
         cameraController.stopRunning()
     }
 
-    private func close(reason: String = "close_button") {
+    private func close(reason: String = "close_button", dismissCamera: Bool = true) {
         guard !isClosed else { return }
         isClosed = true
         if enableScanOutcome && reason == "permission_close" {
@@ -739,7 +753,7 @@ public final class AIScanCameraViewController: UIViewController {
         stopCaptureAttemptUI()
         cameraController.cancel()
         onClose?()
-        dismiss(animated: true)
+        if dismissCamera { dismiss(animated: true) }
     }
 
     private func retry() {
@@ -1030,6 +1044,7 @@ public final class AIScanCameraViewController: UIViewController {
         if enableScanOutcome {
             album.onPhotoAccepted = { [weak self] in self?.funnel?.captured() }
             album.onQualityRejected = { [weak self] in self?.funnel?.quality() }
+            album.onInspectionRetryableError = { [weak self] in self?.funnel?.retry($0) }
         }
         album.onInspect = { [weak self] photo, completion in
             guard let self, !self.isClosed else { return }

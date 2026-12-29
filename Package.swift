@@ -1,5 +1,5 @@
 // swift-tools-version: 5.9
-// tag: "3.4.0"
+// tag: "3.4.1"
 import PackageDescription
 
 let package = Package(

@@ -703,6 +703,12 @@ final class AIScanAlbumQualityTests: XCTestCase {
         let selected = try photo()
         var finish: ((AIScanAlbumQualityReport) -> Void)?
         album.onInspect = { _, completion in finish = completion }
+        let funnel = AIScanFunnel()
+        var outcomes: [AIScanOutcome] = []
+        funnel.observer = { outcomes.append($0) }
+        album.onInspectionRetryableError = { funnel.retry($0) }
+        album.onPhotoAccepted = { funnel.captured() }
+        album.onQualityRejected = { funnel.quality() }
         var approvals = 0
         album.onValidatedPhoto = { _, _ in approvals += 1 }
         album.applySelectedPhoto(selected)
@@ -713,6 +719,15 @@ final class AIScanAlbumQualityTests: XCTestCase {
         try XCTUnwrap(finish)(AIScanAlbumQualityReport(metadata: selected.metadata, part: .eye).measured(CGSize(width: 270, height: 270)))
         XCTAssertFalse(album.qualityReport?.isValid == true)
         XCTAssertEqual(approvals, 0)
+        XCTAssertTrue(outcomes.isEmpty)
+        album.applySelectedPhoto(selected)
+        try XCTUnwrap(finish)(AIScanAlbumQualityReport(metadata: selected.metadata, part: .eye).measured(CGSize(width: 270, height: 270)))
+        XCTAssertEqual(approvals, 1)
+        funnel.complete()
+        XCTAssertEqual(outcomes.count, 1)
+        XCTAssertEqual(outcomes.first?.events.map { $0.eventName }, ["SCAN_RETRYABLE_ERROR", "CAPTURE_COMPLETED"])
+        XCTAssertEqual(outcomes.first?.events.first?.errorCode, "REQUEST_TIMEOUT")
+        XCTAssertNil(outcomes.first?.error)
     }
 
     func testSmallSelectedPhotoCannotStartAnalysis() throws {

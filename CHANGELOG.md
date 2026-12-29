@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.1
+
+- In 3.4.1, an album inspection error that allows a retry adds `SCAN_RETRYABLE_ERROR` to the report. If the host dismisses the camera before the scan ends, the report includes `SCAN_CANCELLED`. Temporarily showing the album or a guide leaves the scan open.
+- 3.4.1부터 앨범 사진 검사 중 재시도 가능한 오류가 발생하면 보고서에 `SCAN_RETRYABLE_ERROR`가 추가됩니다. 검사가 끝나기 전에 호스트 앱이 카메라를 닫으면 `SCAN_CANCELLED`가 기록됩니다. 앨범이나 안내 화면을 잠시 열 때는 검사가 계속됩니다.
+
 ## 3.4.0
 
 - Enable `enableScanOutcome` and register `onScanOutcome` to receive one ordered event list and an optional terminal error when a scan ends. Existing result callbacks and single- and multi-photo JSON formats are unchanged. The option defaults to off.

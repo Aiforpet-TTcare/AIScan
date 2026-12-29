@@ -1553,6 +1553,50 @@ final class AIScanCameraUIStateTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyHostDismissalCancelsOptedInCameraOnce() {
+        for enabled in [false, true] {
+            let camera = AIScanCameraViewController(
+                cameraController: AIScanCameraController(cameraEngine: MockCameraEngine()),
+                context: AISCScanContext(),
+                stackDismisser: MockCameraStackDismisser(),
+                enableScanOutcome: enabled
+            )
+            camera.beginsScanningAutomatically = false
+            var outcomes: [AIScanManager.ScanOutcome] = []
+            XCTAssertEqual(AIScanManager.observeScanOutcome(on: camera) { outcomes.append($0) }, enabled)
+            var closes = 0
+            camera.onClose = { closes += 1 }
+            let host = UIViewController()
+            host.addChild(camera)
+            host.view.addSubview(camera.view)
+            camera.didMove(toParent: host)
+            camera.beginAppearanceTransition(true, animated: false)
+            camera.endAppearanceTransition()
+
+            // A temporary full-screen presentation hides the camera without removing it.
+            camera.beginAppearanceTransition(false, animated: false)
+            camera.endAppearanceTransition()
+            camera.beginAppearanceTransition(true, animated: false)
+            camera.endAppearanceTransition()
+            XCTAssertTrue(outcomes.isEmpty)
+            XCTAssertEqual(closes, 0)
+
+            camera.willMove(toParent: nil)
+            camera.beginAppearanceTransition(false, animated: false)
+            camera.view.removeFromSuperview()
+            camera.endAppearanceTransition()
+            camera.removeFromParent()
+            camera.viewDidDisappear(false)
+            XCTAssertEqual(closes, enabled ? 1 : 0)
+            XCTAssertEqual(outcomes.count, enabled ? 1 : 0)
+            if enabled {
+                XCTAssertEqual(outcomes.first?.events.map { $0.eventName }, ["SCAN_CANCELLED"])
+                XCTAssertNil(outcomes.first?.error)
+            }
+        }
+    }
+
+    @MainActor
     func testCameraTimeoutRetryStartsANewFullSixtySecondWindow() async throws {
         let engine = MockCameraEngine()
         let controller = AIScanCameraController(cameraEngine: engine)

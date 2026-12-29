@@ -98,6 +98,7 @@ final class AIScanAlbumSelectionViewController: UIViewController {
     var onAnalyze: ((UIImage, String?) -> Void)?
     var onPhotoAccepted: (() -> Void)?
     var onQualityRejected: (() -> Void)?
+    var onInspectionRetryableError: ((Error) -> Void)?
     var onValidatedPhoto: ((UIImage, String?) -> Void)? {
         didSet { if isViewLoaded { updateSelectionUI() } }
     }
@@ -643,7 +644,11 @@ final class AIScanAlbumSelectionViewController: UIViewController {
         isInspecting = false
         renderQuality()
         updateSelectionUI()
-        if !report.isValid && report.inspectionError == nil { onQualityRejected?() }
+        if let error = report.inspectionError {
+            onInspectionRetryableError?(error)
+        } else if !report.isValid {
+            onQualityRejected?()
+        }
         approvePhotoForCollectionIfNeeded()
     }
 
